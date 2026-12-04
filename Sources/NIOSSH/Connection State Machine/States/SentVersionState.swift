@@ -27,6 +27,9 @@ extension SSHConnectionStateMachine {
         var serializer: SSHPacketSerializer
 
         let connectionAttributes: SSHConnectionStateMachine.Attributes
+
+        /// Started as our version goes out, so keygen overlaps the banner round trip.
+        let preparedKeyExchange: PreparedKeyExchange?
         
         private let allocator: ByteBufferAllocator
 
@@ -37,6 +40,7 @@ extension SSHConnectionStateMachine {
             self.parser = SSHPacketParser(allocator: allocator, maximumPacketSize: maximumPacketSize)
             self.allocator = allocator
             self.connectionAttributes = state.connectionAttributes
+            self.preparedKeyExchange = PreparedKeyExchange(role: state.role)
         }
     }
 }

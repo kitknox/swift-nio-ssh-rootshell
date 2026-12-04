@@ -74,6 +74,8 @@ struct SSHKeyExchangeStateMachine {
     private var transportProtectionSchemes: [NIOSSHTransportProtection.Type]
     private var keyExchangeAlgorithms: [NIOSSHKeyExchangeAlgorithmProtocol.Type]
     private var previousSessionIdentifier: ByteBuffer?
+    /// The client's first-choice exchanger for the initial KEX, built off-loop; nil otherwise.
+    private let preparedExchange: PreparedKeyExchange?
     private(set) var peerRequestedExtensionInfo = false
     /// Set on the initial KEX when *both* sides advertised kex-strict-*-v00@openssh.com (Terrapin mitigation).
     private(set) var strictKeyExchangeNegotiated = false
@@ -88,7 +90,8 @@ struct SSHKeyExchangeStateMachine {
     static let serverStrictKeyExchangeMarker: Substring = "kex-strict-s-v00@openssh.com"
 
     /// - Parameter localVersion: Defaults to `Constants.version`; tests may override this to model a peer with a different banner in exchange hash construction.
-    init(allocator: ByteBufferAllocator, loop: EventLoop, role: SSHConnectionRole, remoteVersion: String, keyExchangeAlgorithms: [NIOSSHKeyExchangeAlgorithmProtocol.Type], transportProtectionSchemes: [NIOSSHTransportProtection.Type], previousSessionIdentifier: ByteBuffer?, localVersion: String = Constants.version) {
+    init(allocator: ByteBufferAllocator, loop: EventLoop, role: SSHConnectionRole, remoteVersion: String, keyExchangeAlgorithms: [NIOSSHKeyExchangeAlgorithmProtocol.Type], transportProtectionSchemes: [NIOSSHTransportProtection.Type], previousSessionIdentifier: ByteBuffer?, localVersion: String = Constants.version, preparedExchange: PreparedKeyExchange? = nil) {
+        self.preparedExchange = preparedExchange
         self.allocator = allocator
         self.loop = loop
         self.role = role
@@ -596,6 +599,9 @@ struct SSHKeyExchangeStateMachine {
     private func exchangerForAlgorithm(_ algorithm: Substring) throws -> NIOSSHKeyExchangeAlgorithmProtocol {
         for implementation in self.keyExchangeAlgorithms {
             if implementation.keyExchangeAlgorithmNames.contains(algorithm) {
+                if let prepared = self.preparedExchange?.take(implementation) {
+                    return prepared
+                }
                 return implementation.init(ourRole: self.role, previousSessionIdentifier: self.previousSessionIdentifier)
             }
         }
