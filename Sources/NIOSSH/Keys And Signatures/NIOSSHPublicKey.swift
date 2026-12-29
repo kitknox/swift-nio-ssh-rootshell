@@ -703,7 +703,9 @@ extension ByteBuffer {
         }
     }
 
-    mutating func readSSHHostKey() throws -> NIOSSHPublicKey? {
+    /// Pass `allowingCertificates: false` where a certificate is not valid, so that untrusted input
+    /// cannot nest certificates and exhaust the stack.
+    mutating func readSSHHostKey(allowingCertificates: Bool = true) throws -> NIOSSHPublicKey? {
         try self.rewindOnNilOrError { buffer in
             // The wire format always begins with an SSH string containing the key format identifier. Let's grab that.
             guard let keyIdentifierBytes = buffer.readSSHString() else {
@@ -711,11 +713,13 @@ extension ByteBuffer {
             }
 
             // Now we need to check if they match our supported key algorithms.
-            return try buffer.readPublicKeyWithoutPrefixForIdentifier(keyIdentifierBytes.readableBytesView)
+            return try buffer.readPublicKeyWithoutPrefixForIdentifier(keyIdentifierBytes.readableBytesView,
+                                                                    allowingCertificates: allowingCertificates)
         }
     }
 
-    mutating func readPublicKeyWithoutPrefixForIdentifier<Bytes: Collection>(_ keyIdentifierBytes: Bytes) throws -> NIOSSHPublicKey? where Bytes.Element == UInt8 {
+    mutating func readPublicKeyWithoutPrefixForIdentifier<Bytes: Collection>(_ keyIdentifierBytes: Bytes,
+                                                                           allowingCertificates: Bool = true) throws -> NIOSSHPublicKey? where Bytes.Element == UInt8 {
         try self.rewindOnNilOrError { buffer in
             if keyIdentifierBytes.elementsEqual(NIOSSHPublicKey.ed25519PublicKeyPrefix) {
                 return try buffer.readEd25519PublicKey()
@@ -745,6 +749,11 @@ extension ByteBuffer {
                 }
 
                 // We don't know this public key type. Maybe the certified keys do.
+                guard allowingCertificates else {
+                    // Throws `unknownPublicKey` if this isn't a certificate type either.
+                    _ = try NIOSSHCertifiedPublicKey.embeddedKeyParser(forKeyPrefix: keyIdentifierBytes)
+                    throw NIOSSHError.invalidCertificate(diagnostics: "Certificate may not be signed by certified key")
+                }
                 return try buffer.readCertifiedKeyWithoutKeyPrefix(keyIdentifierBytes).map(NIOSSHPublicKey.init)
             }
         }

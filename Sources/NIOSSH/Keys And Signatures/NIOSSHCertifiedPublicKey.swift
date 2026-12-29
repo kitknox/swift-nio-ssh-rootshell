@@ -735,7 +735,7 @@ extension ByteBuffer {
                 let principals = rawPrincipals.readPrincipals(),
                 let criticalOptions = try rawCriticalOptions.readMapStringToString(),
                 let extensions = try rawExtensions.readMapStringToString(),
-                let signatureKey = try rawSignatureKey.readSSHHostKey(),
+                let signatureKey = try rawSignatureKey.readSSHHostKey(allowingCertificates: false),
                 let signature = try rawSignature.readSSHSignature()
             else {
                 throw NIOSSHError.invalidSSHMessage(reason: "invalid encoding of certified key")

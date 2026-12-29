@@ -700,6 +700,61 @@ extension CertifiedKeyTests {
         }
     }
 
+    /// Every certificate field that comes before the signature key, empty or fixed.
+    private var certificateFieldsBeforeSignatureKey: ByteBuffer {
+        var fields = ByteBuffer()
+        fields.writeSSHString(NIOSSHCertifiedPublicKey.ed25519KeyPrefix)
+        fields.writeSSHString([]) // nonce
+        fields.writeSSHString(repeatElement(UInt8(1), count: 32)) // key
+        fields.writeInteger(UInt64(0)) // serial
+        fields.writeInteger(UInt32(2)) // host certificate
+        fields.writeSSHString([]) // key ID
+        fields.writeSSHString([]) // principals
+        fields.writeInteger(UInt64(0)) // valid after
+        fields.writeInteger(UInt64.max) // valid before
+        fields.writeSSHString([]) // critical options
+        fields.writeSSHString([]) // extensions
+        fields.writeSSHString([]) // reserved
+        return fields
+    }
+
+    func testParsingRejectsCertifiedSignatureKeyByTypeAlone() throws {
+        // Nothing follows the inner type name, so this error can only come from refusing the type
+        // before parsing the inner certificate.
+        var signatureKey = ByteBuffer()
+        signatureKey.writeSSHString(NIOSSHCertifiedPublicKey.p256KeyPrefix)
+        var blob = self.certificateFieldsBeforeSignatureKey
+        blob.writeSSHString(&signatureKey)
+        blob.writeSSHString([]) // signature
+
+        XCTAssertThrowsError(try blob.readSSHHostKey()) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .invalidCertificate)
+        }
+    }
+
+    func testDeeplyNestedCertificateInKeyExchangeReplyDoesNotExhaustTheStack() throws {
+        // Written front to back: the opening fields of every level, then every level's empty signature.
+        let levels = 5000
+        let fields = self.certificateFieldsBeforeSignatureKey
+        let bytesPerLevel = fields.readableBytes + 8 // plus the signature key and signature lengths
+        var hostKey = ByteBufferAllocator().buffer(capacity: levels * bytesPerLevel)
+        for innerLevels in (0 ..< levels).reversed() {
+            hostKey.writeImmutableBuffer(fields)
+            hostKey.writeInteger(UInt32(innerLevels * bytesPerLevel))
+        }
+        hostKey.writeRepeatingByte(0, count: levels * 4)
+
+        var message = ByteBuffer()
+        message.writeInteger(SSHMessage.KeyExchangeECDHReplyMessage.id)
+        message.writeSSHString(&hostKey)
+        message.writeSSHString(repeatElement(UInt8(0), count: 32))
+        message.writeSSHString([])
+
+        XCTAssertThrowsError(try message.readSSHMessage()) { error in
+            XCTAssertEqual((error as? NIOSSHError)?.type, .invalidCertificate)
+        }
+    }
+
     func testNonCertifiedKeysDontAllowConstruction() throws {
         let caKey = try NIOSSHPublicKey(openSSHPublicKey: Fixtures.caPublicKey)
         XCTAssertNil(NIOSSHCertifiedPublicKey(caKey))
